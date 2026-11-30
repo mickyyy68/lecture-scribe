@@ -653,6 +653,11 @@
         <div class="panel" id="setMain">
           <h4 class="gl"><span class="claude-mark">/*CLAUDE_SVG*/</span>Claude</h4>
           <div class="grp">
+            <label class="gr">Account<span class="spacer"></span>
+              <select id="claudeAccount" title="Claude account for new jobs"><option value="">Default</option></select>
+            </label>
+            <button class="gr" id="claudeProfileAdd">Add profile…<span class="spacer"></span><span class="gt">›</span></button>
+            <button class="gr" id="claudeProfileEdit" style="display:none">Edit selected profile…<span class="spacer"></span><span class="gt">›</span></button>
             <label class="gr">Model<span class="spacer"></span>
               <select id="aiModel" title="Claude model for slides, docs and clean ups">
                 <option value="sonnet">Sonnet</option>
@@ -669,7 +674,7 @@
               </select></label>
             <label class="gr">Language of slides and notes<span class="spacer"></span><select id="slideLang" title="The language of slides, notes and review cards. The transcript stays in the language spoken"><option value="">Same as the lecture</option></select></label>
           </div>
-          <p class="gh">On your Claude subscription, for slides, docs, review cards and clean ups. Rebuild deck, Review cards, Draft notes and Clean up always use at least High.</p>
+          <p class="gh">Account changes apply to new Claude jobs. Rebuild deck, Review cards, Draft notes and Clean up always use at least High.</p>
           <h4 class="gl">Look</h4>
           <div class="grp">
             <label class="gr">Slide theme<span class="spacer"></span><button id="themeDel" class="lnk">Delete</button><select id="themeSel"><option value="">Default</option></select></label>
@@ -691,6 +696,22 @@
             <textarea id="themeDesc" class="field-in" placeholder="Navy and gold like my university's website (example.edu), serif titles, calm and readable"></textarea>
           </div>
           <div class="row" style="margin:0 4px"><button id="themeMake" class="go">Create theme</button><span id="themeMsg"></span></div>
+        </div>
+        <div class="panel" id="claudeProfilePage" style="display:none">
+          <p class="gh">Use the config folder of a Claude Code profile you’ve signed in to.</p>
+          <form id="claudeProfileForm">
+            <div class="grp pad">
+              <label for="claudeProfileName">Profile name</label>
+              <input id="claudeProfileName" class="field-in" placeholder="e.g. Work" maxlength="40" spellcheck="false" autocomplete="off">
+              <label for="claudeProfileFolder">Claude config folder</label>
+              <input id="claudeProfileFolder" class="field-in" placeholder="~/.claude-work" spellcheck="false" autocomplete="off" autocapitalize="none">
+            </div>
+            <div class="row">
+              <button class="go" type="submit" id="claudeProfileSave">Save profile</button>
+              <button type="button" id="claudeProfileRemove" hidden>Remove profile…</button>
+            </div>
+            <p class="hint err" id="claudeProfileError" role="alert"></p>
+          </form>
         </div>
       </div>
     </div>
@@ -826,6 +847,7 @@ const LANGS = { auto: "Auto-detect", it: "Italian", en: "English", fr: "French",
 
 let onboarded = false, setupStep = 0, modelBytes = 0, dl = null, mic = null, claude = null;
 let models = [], settings = {}, state = "idle", modelReady = false, loadedModel = null;
+let claudeProfiles = [], editingClaudeProfile = "";
 let elapsed = 0, runStart = null, segs = [], follow = true, fontSize = 17, leftPct = 44;
 let curPath = null, deck = null, slidesBusy = false, slidesErr = "", renderedCount = -1;
 let gloss = { corrections: [], terms: [] }, glossOpen = false, mat = [], matBusy = false;
@@ -839,7 +861,8 @@ function curModel() { return models.find(m => m.path === $("model").value); }
 function persist() {
   settings = { model: $("model").value, device: $("device").value, language: $("lang").value,
     saveAudio: $("saveAudio").checked, fontSize, course: $("course").value, leftPct, aiModel: $("aiModel").value, effort: $("effort").value,
-    slideLang: $("slideLang").value, theme: $("themeSel").value, onboarded, style: slideStyle };
+    slideLang: $("slideLang").value, theme: $("themeSel").value, onboarded, style: slideStyle,
+    claudeProfiles, claudeConfigDir: $("claudeAccount").value };
   send("saveSettings", { settings });
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
@@ -1689,15 +1712,67 @@ function setThemes(list, chosen) {
   $("themeDel").disabled = !sel.value;
 }
 function renderThemeMsg(msg, err) { const m = $("themeMsg"); m.textContent = msg || ""; m.className = err ? "err" : ""; $("themeMake").disabled = themeBusy; }
-$("setBtn").onclick = () => { setOpen = true; glossOpen = false; themePage(false); renderGloss(); };
-// New theme with Claude: a page of its own inside the Settings sheet.
-function themePage(on) {
-  $("setMain").style.display = on ? "none" : ""; $("themePage").style.display = on ? "" : "none";
-  $("setBack").style.display = on ? "" : "none"; $("setTitle").textContent = on ? "New theme" : "Settings";
-  if (on) $("themeName").focus();
+$("setBtn").onclick = () => { setOpen = true; glossOpen = false; settingsPage("setMain", "Settings"); renderGloss(); };
+function settingsPage(page, title) {
+  for (const id of ["setMain", "themePage", "claudeProfilePage"]) $(id).style.display = id === page ? "" : "none";
+  $("setBack").style.display = page === "setMain" ? "none" : "";
+  $("setTitle").textContent = title;
 }
-$("themeNew").onclick = () => themePage(true);
-$("setBack").onclick = () => themePage(false);
+function setClaudeAccount(folder) {
+  const sel = $("claudeAccount");
+  sel.length = 1;
+  for (const profile of claudeProfiles) sel.add(new Option(profile.name, profile.folder));
+  sel.value = claudeProfiles.some((p) => p.folder === folder) ? folder : "";
+  $("claudeProfileEdit").style.display = sel.value ? "" : "none";
+}
+function editClaudeProfile(folder) {
+  const profile = claudeProfiles.find((p) => p.folder === folder);
+  editingClaudeProfile = profile?.folder || "";
+  $("claudeProfileName").value = profile?.name || "";
+  $("claudeProfileFolder").value = profile?.folder || "";
+  $("claudeProfileRemove").hidden = !profile;
+  $("claudeProfileError").textContent = "";
+  settingsPage("claudeProfilePage", profile ? "Edit Claude profile" : "Add Claude profile");
+  $("claudeProfileName").focus();
+}
+$("claudeAccount").onchange = () => {
+  $("claudeProfileEdit").style.display = $("claudeAccount").value ? "" : "none";
+  persist();
+};
+$("claudeProfileAdd").onclick = () => editClaudeProfile("");
+$("claudeProfileEdit").onclick = () => editClaudeProfile($("claudeAccount").value);
+$("claudeProfileForm").onsubmit = (ev) => {
+  ev.preventDefault();
+  const name = $("claudeProfileName").value.trim(), folder = $("claudeProfileFolder").value.trim();
+  const others = claudeProfiles.filter((p) => p.folder !== editingClaudeProfile);
+  const problem = $("claudeProfileError");
+  if (!name) { problem.textContent = "Enter a profile name."; return; }
+  if (name.toLowerCase() === "default" || others.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+    problem.textContent = "Choose a different name for this profile."; return;
+  }
+  if (!folder.startsWith("/") && !/^~\/.+/.test(folder)) {
+    problem.textContent = "Enter a full folder path or one starting with ~/."; return;
+  }
+  if (others.some((p) => p.folder === folder)) {
+    problem.textContent = "This folder is already in your profiles."; return;
+  }
+  const profile = { name, folder };
+  if (editingClaudeProfile) claudeProfiles = claudeProfiles.map((p) => p.folder === editingClaudeProfile ? profile : p);
+  else claudeProfiles.push(profile);
+  setClaudeAccount(folder);
+  persist();
+  $("setBack").click();
+};
+$("claudeProfileRemove").onclick = async () => {
+  const profile = claudeProfiles.find((p) => p.folder === editingClaudeProfile);
+  if (!profile || !await ask(`Remove “${profile.name}” from Lecture Scribe?`, "Remove")) return;
+  claudeProfiles = claudeProfiles.filter((p) => p.folder !== profile.folder);
+  setClaudeAccount("");
+  persist();
+  $("setBack").click();
+};
+$("themeNew").onclick = () => { settingsPage("themePage", "New theme"); $("themeName").focus(); };
+$("setBack").onclick = () => settingsPage("setMain", "Settings");
 $("slideLang").onchange = () => { persist(); renderedCount = -1; renderSlides(); };
 $("themeSel").onchange = () => { persist(); send("theme", { name: $("themeSel").value, path: curPath || "" }); };
 $("themeDel").onclick = async () => { const n = $("themeSel").value; if (n && await ask(`Delete the theme “${n}”?`, "Delete")) send("themeDelete", { name: n }); };
@@ -1750,6 +1825,10 @@ window.onEngine = (e) => {
       const aiModel = settings.aiModel || String(settings.engine || "").replace(/^claude:/, ""); // older settings: "claude:sonnet"
       if ([...$("aiModel").options].some((o) => o.value === aiModel)) $("aiModel").value = aiModel;
       if ([...$("effort").options].some((o) => o.value === settings.effort)) $("effort").value = settings.effort;
+      claudeProfiles = Array.isArray(settings.claudeProfiles)
+        ? settings.claudeProfiles.filter((p) => typeof p?.name === "string" && typeof p?.folder === "string" && p.folder)
+        : [];
+      setClaudeAccount(settings.claudeConfigDir);
       renderDockModel();
       if ([...$("slideLang").options].some((o) => o.value === settings.slideLang)) $("slideLang").value = settings.slideLang;
       setThemes(e.themes, settings.theme);
@@ -2185,7 +2264,7 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "Escape" && !$("setup").classList.contains("on")) {
     if (document.querySelector(".pop.open")) closePops();
     else if (cmpMode) closeComposer();
-    else if (setOpen && $("themePage").style.display !== "none") themePage(false);
+    else if (setOpen && $("setMain").style.display === "none") $("setBack").click();
     else if ((setOpen || glossOpen) && !ev.target.closest?.("#docsView")) { glossOpen = setOpen = false; renderGloss(); }
   }
 });

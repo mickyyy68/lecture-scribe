@@ -206,6 +206,7 @@ pub fn undo(t: &Path) -> Result<Value, String> {
 /// recap"); it goes in the per-call tail and never overrides fidelity.
 #[allow(clippy::too_many_arguments)]
 pub fn generate(t: &Path, course: &str, mode: Mode, model: &str, effort: &str, lang: &str, hint: &str) -> Result<Value, String> {
+    let config_dir = crate::paths::claude_config_dir()?;
     let (rebuild, review) = (mode == Mode::Rebuild, mode == Mode::Review);
     let (title, lines) = read_transcript(t)?;
     let mut deck = load_deck(t);
@@ -256,7 +257,7 @@ pub fn generate(t: &Path, course: &str, mode: Mode, model: &str, effort: &str, l
     if (rebuild || review) && matches!(effort, "low" | "medium") {
         effort = "high";
     }
-    let Run { content, usage, lookups, seen } = run_claude(&system, &user, course, !docs.is_empty(), model, effort, rebuild || review)?;
+    let Run { content, usage, lookups, seen } = run_claude(config_dir.as_deref(), &system, &user, course, !docs.is_empty(), model, effort, rebuild || review)?;
     let out = answer_json(&content)?;
     let mut slides = slides_in(&out);
     if review {
@@ -270,7 +271,7 @@ pub fn generate(t: &Path, course: &str, mode: Mode, model: &str, effort: &str, l
         slides.insert(0, out["replace_last"].clone());
     }
     normalize(&mut slides);
-    let drawings = crate::svg::check_slides(&mut slides, &mut |a| crate::svg::fix_with_claude(a, model, "low"))?;
+    let drawings = crate::svg::check_slides(&mut slides, &mut |a| crate::svg::fix_with_claude(a, config_dir.as_deref(), model, "low"))?;
     let flagged = fact_check(&mut slides, &transcript, course, &crate::material::words(&docs));
     let code = Some(lang).filter(|l| lang_name(l).is_some()).or(out["language"].as_str()).unwrap_or("").to_lowercase();
     attach_refs(&mut slides, &docs, &seen, &code);
@@ -438,6 +439,7 @@ fn sample_excerpt(dir: &Path, builtin: bool) -> (String, Vec<(String, String)>) 
 /// rewritten to include it ("rules"), which the page puts back in its text box.
 #[allow(clippy::too_many_arguments)]
 pub fn sample(dir: &Path, builtin: bool, course: &str, model: &str, effort: &str, lang: &str, style: &Value, feedback: &str, previous: &Value) -> Result<Value, String> {
+    let config_dir = crate::paths::claude_config_dir()?;
     let (label, lines) = sample_excerpt(dir, builtin);
     let transcript: String = lines.iter().map(|(t, x)| format!("[{t}] {x}\n")).collect();
     let mut req = vec![format!(
@@ -459,7 +461,7 @@ pub fn sample(dir: &Path, builtin: bool, course: &str, model: &str, effort: &str
     let user = format!("LECTURE TRANSCRIPT (an excerpt):\n{transcript}\n=== REQUEST ===\n{}", req.join("\n\n"));
     let system = system_prompt(course, lang, &[], style);
     let (model, effort) = model_effort(model, effort);
-    let run = run_claude(&system, &user, course, false, model, effort, false)?;
+    let run = run_claude(config_dir.as_deref(), &system, &user, course, false, model, effort, false)?;
     let out = answer_json(&run.content)?;
     let mut slides = slides_in(&out);
     slides.retain(|s| s["kind"] != "review");
@@ -468,7 +470,7 @@ pub fn sample(dir: &Path, builtin: bool, course: &str, model: &str, effort: &str
         return Err("Claude Code returned no slides.".into());
     }
     normalize(&mut slides);
-    crate::svg::check_slides(&mut slides, &mut |a| crate::svg::fix_with_claude(a, model, "low"))?;
+    crate::svg::check_slides(&mut slides, &mut |a| crate::svg::fix_with_claude(a, config_dir.as_deref(), model, "low"))?;
     fact_check(&mut slides, &transcript, course, &Default::default());
     let mut ev = json!({ "type": "styleSample", "slides": slides, "source": label, "usage": usage_summary(&run.usage),
         "lang": Some(lang).filter(|l| lang_name(l).is_some()).or(out["language"].as_str()).unwrap_or("") });
@@ -535,8 +537,12 @@ pub fn claude_bin() -> Option<PathBuf> {
 /// `claude -p` in `dir`, on the user's subscription and isolated from their own Claude Code
 /// setup: no settings, MCP servers or CLAUDE.md of theirs, and no saved session. The caller adds
 /// the tools and output format.
-pub fn claude_command(model: &str, effort: &str, dir: &Path) -> Result<Command, String> {
+pub(crate) fn claude_command(config_dir: Option<&Path>, model: &str, effort: &str, dir: &Path) -> Result<Command, String> {
     let bin = claude_bin().ok_or("Claude Code wasn't found. Install it and log in once with `claude` in Terminal.")?;
+    Ok(claude_process(&bin, config_dir, model, effort, dir))
+}
+
+fn claude_process(bin: &Path, config_dir: Option<&Path>, model: &str, effort: &str, dir: &Path) -> Command {
     let mut cmd = Command::new(bin);
     cmd.current_dir(dir)
         .args(["-p", "--model", model, "--effort", effort])
@@ -546,7 +552,10 @@ pub fn claude_command(model: &str, effort: &str, dir: &Path) -> Result<Command, 
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT");
-    Ok(cmd)
+    if let Some(folder) = config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", folder).env_remove("CLAUDE_CODE_OAUTH_TOKEN");
+    }
+    cmd
 }
 
 /// The message of a Claude Code run the student stopped.
@@ -665,13 +674,14 @@ pub fn claude_failed(stderr: &str) -> String {
 /// Runs the request through Claude Code (`claude -p`) on the user's Claude subscription, without
 /// its own tools, settings or CLAUDE.md, in an empty temp directory. The course material is
 /// offered through this app's MCP server (`--mcp-material`). Claude Code caches the prompt itself.
-pub(crate) fn run_claude(system: &str, user: &str, course: &str, material: bool, model: &str, effort: &str, rebuild: bool) -> Result<Run, String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_claude(config_dir: Option<&Path>, system: &str, user: &str, course: &str, material: bool, model: &str, effort: &str, rebuild: bool) -> Result<Run, String> {
     use std::io::{BufRead, Read};
     let dir = std::env::temp_dir().join(format!("transcribe-lecture-claude-{}-{}", std::process::id(), chrono::Local::now().timestamp_millis()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let sys_file = dir.join("system.txt");
     std::fs::write(&sys_file, system).map_err(|e| e.to_string())?;
-    let mut cmd = claude_command(model, effort, &dir)?;
+    let mut cmd = claude_command(config_dir, model, effort, &dir)?;
     cmd.args(["--output-format", "stream-json", "--verbose", "--tools", ""]).arg("--system-prompt-file").arg(&sys_file);
     if material {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1147,6 +1157,18 @@ pub fn lines_json(lines: &[(String, String)]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_profile_overrides_child_login_environment() {
+        let dir = Path::new("/tmp");
+        let profile = Path::new("/Users/test/Claude profiles/Work");
+        let cmd = claude_process(Path::new("claude"), Some(profile), "sonnet", "low", dir);
+        let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(env.get(std::ffi::OsStr::new("CLAUDE_CONFIG_DIR")), Some(&Some(profile.as_os_str())));
+        assert_eq!(env.get(std::ffi::OsStr::new("CLAUDE_CODE_OAUTH_TOKEN")), Some(&None));
+        let default = claude_process(Path::new("claude"), None, "sonnet", "low", dir);
+        assert!(!default.get_envs().any(|(name, _)| name == "CLAUDE_CONFIG_DIR"));
+    }
 
     /// Stop kills the job's process; the job then reports STOPPED, and a finished job can't be stopped.
     #[test]

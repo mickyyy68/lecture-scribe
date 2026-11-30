@@ -61,6 +61,7 @@ fn clean_name(name: &str) -> Result<String, String> {
 /// "navy and gold like my university, serif titles" or a website to take the colours from.
 /// Saves it as `<name>.css` and returns `{ name, css, themes }`.
 pub fn create(name: &str, description: &str, model: &str) -> Result<Value, String> {
+    let config_dir = crate::paths::claude_config_dir()?;
     let name = clean_name(name)?;
     if description.trim().is_empty() {
         return Err("Describe the theme first.".into());
@@ -69,7 +70,7 @@ pub fn create(name: &str, description: &str, model: &str) -> Result<Value, Strin
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let sys = work.join("system.txt");
     std::fs::write(&sys, PROMPT.replace("{default}", DEFAULT_CSS).replace("{base}", BASE_CSS)).map_err(|e| e.to_string())?;
-    let mut cmd = crate::slides::claude_command(model, "medium", &work)?;
+    let mut cmd = crate::slides::claude_command(config_dir.as_deref(), model, "medium", &work)?;
     // WebFetch only, so "colours from example.edu" works; nothing can touch the disk.
     cmd.arg("--system-prompt-file").arg(&sys).args(["--output-format", "json", "--tools", "WebFetch", "--allowedTools", "WebFetch"]);
     let out = crate::slides::run_piped(cmd, &format!("Theme name: {name}\n\n{}", description.trim()), 300);

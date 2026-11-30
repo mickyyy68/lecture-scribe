@@ -94,7 +94,8 @@ Two separate sets of tokens:
 
 ## Slide engine rules
 
-- **Claude Code** is the only engine. The user picks the model (`slides::MODELS`, default `sonnet`) and reasoning effort (`slides::EFFORTS`, default `low`) once, in Settings → Claude (`#aiModel`, `#effort`), for slides, docs and clean ups. Rebuild, Review, Draft notes and Clean up run at least at `high`. It runs `claude -p` on the user's subscription. Use `slides::claude_command`, which keeps the isolation:
+- **Claude Code** is the only engine. Settings → Claude holds the account (`#claudeAccount`), model (`#aiModel`, default `sonnet`) and reasoning effort (`#effort`, default `low`). Rebuild, Review, Draft notes and Clean up run at least at `high`. Each Claude operation reads the selected config folder once and passes it to every call in that operation, including retries, parallel clean-up parts and SVG repairs. It runs `claude -p` on the user's subscription. Use `slides::claude_command`, which keeps the isolation:
+  - For a selected profile it sets `CLAUDE_CONFIG_DIR` on the child and removes any inherited `CLAUDE_CODE_OAUTH_TOKEN`.
   - It removes `ANTHROPIC_API_KEY` and related variables from the environment.
   - It passes `--strict-mcp-config` and `--setting-sources project`.
   - It runs in an empty temp working directory.

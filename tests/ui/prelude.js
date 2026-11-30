@@ -38,6 +38,10 @@
   const verInfo = () => ({ active: ver.active, versions: ver.versions.map((v) => ({ ...v })), lines: ver.active ? ver.files[ver.active].length : null });
   const viewEv = (type, path = PATH) => ({ type, path, title: "Test Lecture", lines: view(), versions: verInfo() });
   const slidesState = (path = PATH) => ({ type: "slides", path, title: "Test Lecture", lines: lines.length, done: 0, slides: [], lang: "en", usage: null, flagged: 0, lookups: [] });
+  const init = (settings = {}) => ({ type: "init", models: [{ label: "Parakeet V3 0.6B", langs: "multi", path: "/m/parakeet.gguf" }], modelBytes: 0,
+    devices: ["Test Microphone"], defaultDevice: "Test Microphone", themeCss: "", themes: [],
+    settings: { onboarded: true, model: "/m/parakeet.gguf", course: "Machine Learning", ...settings },
+    outDir: "/tmp/lecture-scribe-ui-test", recent: RECENT });
 
   // "Script error." with no file or line has come from a ResizeObserver whose callback resizes what
   // it observes (a loop): defer that work with requestAnimationFrame.
@@ -52,9 +56,7 @@
     const m = JSON.parse(raw); sent.push(m);
     switch (m.cmd) {
       case "ready":
-        fire({ type: "init", models: [{ label: "Parakeet V3 0.6B", langs: "multi", path: "/m/parakeet.gguf" }], modelBytes: 0,
-          devices: ["Test Microphone"], defaultDevice: "Test Microphone", themeCss: "", themes: [],
-          settings: { onboarded: true, model: "/m/parakeet.gguf", course: "Machine Learning" }, outDir: "/tmp/lecture-scribe-ui-test", recent: RECENT });
+        fire(init());
         break;
       case "recentList": fire({ type: "recent", recent: RECENT }); break;
       case "preload": fire({ type: "modelReady", path: m.model, ms: 1 }); break;
@@ -122,6 +124,7 @@
     sent: (cmd) => sent.filter((m) => !cmd || m.cmd === cmd),
     clearSent: () => { sent.length = 0; },
     fire: (e) => window.onEngine(e),
+    loadSettings: (settings) => window.onEngine(init(settings)),
     wait,
     $: el,
     /** Opens the fake lecture, like picking it in "Open a past lecture". */
