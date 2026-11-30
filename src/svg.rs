@@ -164,11 +164,11 @@ const FIX_PROMPT: &str = "You fix SVG drawings made for a university lecture's s
 Answer ONLY with a JSON object {\"svgs\": [{\"i\": <the drawing's i>, \"svg\": \"<svg …>…</svg>\"}, …]}, one entry per drawing you were given, with the SVG's attributes in single quotes.";
 
 /// Fixes drawings with one Claude Code call (no tools, no material).
-pub fn fix_with_claude(asks: &[(usize, &Item, Vec<String>)], model: &str, effort: &str) -> Result<Vec<(usize, String)>, String> {
+pub(crate) fn fix_with_claude(asks: &[(usize, &Item, Vec<String>)], config_dir: Option<&std::path::Path>, model: &str, effort: &str) -> Result<Vec<(usize, String)>, String> {
     let system = FIX_PROMPT.replace("{rules}", &rules("W is the width given with the drawing; H at most 400."));
     let list: Vec<Value> = asks.iter().map(|(i, it, p)| json!({ "i": i, "width": it.width, "problems": p, "svg": it.svg })).collect();
     let user = format!("DRAWINGS TO FIX:\n{}", serde_json::to_string_pretty(&list).unwrap());
-    let run = crate::slides::run_claude(&system, &user, "", false, model, effort, false)?;
+    let run = crate::slides::run_claude(config_dir, &system, &user, "", false, model, effort, false)?;
     let out = crate::slides::answer_json(&run.content)?;
     Ok(out["svgs"]
         .as_array()

@@ -281,6 +281,7 @@ pub fn split_draft(content: &str) -> (String, String) {
 /// "Draft notes": Claude Code writes notes of the whole lecture into a new doc it names.
 /// Returns `{type: "docDrafted", path, doc, docs, usage}`.
 pub fn draft(t: &Path, course: &str, model: &str, effort: &str, lang: &str, hint: &str) -> Result<Value, String> {
+    let config_dir = crate::paths::claude_config_dir()?;
     let (title, lines) = crate::slides::read_transcript(t)?;
     if lines.is_empty() {
         return Err("The transcript is empty.".into());
@@ -293,9 +294,9 @@ pub fn draft(t: &Path, course: &str, model: &str, effort: &str, lang: &str, hint
     if matches!(effort, "low" | "medium") {
         effort = "high";
     }
-    let run = crate::slides::run_claude(&system, &user, course, !material.is_empty(), model, effort, true)?;
+    let run = crate::slides::run_claude(config_dir.as_deref(), &system, &user, course, !material.is_empty(), model, effort, true)?;
     let (name, md) = split_draft(&run.content);
-    let md = crate::svg::check_markdown(&md, &mut |a| crate::svg::fix_with_claude(a, model, "low"))?;
+    let md = crate::svg::check_markdown(&md, &mut |a| crate::svg::fix_with_claude(a, config_dir.as_deref(), model, "low"))?;
     if md.trim().is_empty() {
         return Err("Claude's answer was empty.".into());
     }

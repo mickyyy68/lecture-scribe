@@ -562,9 +562,9 @@ fn main() {
                     });
                 }
                 "saveSettings" => {
-                    let p = paths::settings_path();
-                    let _ = std::fs::create_dir_all(p.parent().unwrap());
-                    let _ = std::fs::write(p, msg["settings"].to_string());
+                    if let Err(e) = paths::save_settings(&msg["settings"]) {
+                        let _ = ipc_proxy.send_event(json!({ "type": "error", "message": format!("Couldn't save settings: {e}") }).to_string());
+                    }
                 }
                 _ => {}
             }

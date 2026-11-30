@@ -104,6 +104,7 @@ fn add_usage(sum: &mut Value, u: &Value) {
 /// (`transcript_payload`) with `type: "cleaned"`, `suggestions` (glossary corrections for the
 /// student to review), `stats` and `usage`.
 pub fn clean(t: &Path, course: &str, model: &str, effort: &str, lang: &str, progress: &(dyn Fn(usize, usize) + Sync)) -> Result<Value, String> {
+    let config_dir = crate::paths::claude_config_dir()?;
     let raw = crate::slides::parse_transcript(&std::fs::read_to_string(t).map_err(|e| format!("Can't read the transcript: {e}"))?).1;
     if raw.is_empty() {
         return Err("The transcript is empty.".into());
@@ -154,7 +155,7 @@ pub fn clean(t: &Path, course: &str, model: &str, effort: &str, lang: &str, prog
                         // One more try if the answer wasn't usable (not after a Stop).
                         let mut r = Err(String::new());
                         for _ in 0..2 {
-                            r = crate::slides::run_claude(&system, &user, course, !docs.is_empty(), model, effort, true)
+                            r = crate::slides::run_claude(config_dir.as_deref(), &system, &user, course, !docs.is_empty(), model, effort, true)
                                 .and_then(|run| Ok((crate::slides::answer_json(&run.content)?, run.usage)))
                                 .and_then(|(out, usage)| Ok((answered(&out, &raw, a, b)?, out["glossary"].clone(), usage)));
                             if r.is_ok() || crate::slides::cancelled("clean") {
